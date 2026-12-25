@@ -40,6 +40,7 @@ class GPT2Model:
     # dimension. request_ids says which request each packed token belongs
     # to; position_ids is that token's position within its own request.
     def forward(self, token_ids, request_ids, position_ids, write_slots, p, new_req_ids, tot_slots, return_intermediates=False):
+        print("forward pass!")
         # e.g. token_ids = [3, 121, 9]. This produces one row per token id:
         # [vector 3 in token embedding layer], [vector 121 ...], [vector 9 ...]
         token_embedding = self.token_embedding_layer(token_ids)
@@ -66,6 +67,7 @@ class GPT2Model:
             }
         return logits
 
+
 class TransformerBlock(nn.Module):
     def __init__(self, hf_model, block_index_number, kpool):
         super().__init__()
@@ -79,10 +81,17 @@ class TransformerBlock(nn.Module):
             self.layer_norm_2.bias.copy_(hf_model.transformer.h[block_index_number].ln_2.bias)
         self.attention = Attention(hf_model.config, hf_model.transformer.h[block_index_number].attn, block_index_number, kpool)
         self.mlp = MLP(hf_model.config, hf_model.transformer.h[block_index_number].mlp)
+        self.eps = hf_model.config.layer_norm_epsilon
+
+    # def forward(self, x, request_ids, write_slots, p, new_req_ids, tot_slots):
+    #     x = x + self.attention(self.layer_norm_1(x), request_ids, write_slots, p, new_req_ids, tot_slots)
+    #     x = x + self.mlp(self.layer_norm_2(x))
+    #     return x
 
     def forward(self, x, request_ids, write_slots, p, new_req_ids, tot_slots):
-        x = x + self.attention(self.layer_norm_1(x), request_ids, write_slots, p, new_req_ids, tot_slots)
-        x = x + self.mlp(self.layer_norm_2(x))
+        attn = self.attention(self.layer_norm_1(x), request_ids, write_slots, p, new_req_ids, tot_slots)
+        sum, res = fused_add_layernorm(x, attn, self.layer_norm_2.weight, self.layer_norm_2.bias, self.eps)
+        x = sum + self.mlp(res)
         return x
 
 #### This Attention Class is vibe coded ####
